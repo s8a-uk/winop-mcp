@@ -1,0 +1,244 @@
+name: ci
+
+on:
+  # main and pull requests (a topic branch runs once, as its PR; without a PR, start it by hand). A v* tag runs this through
+  # release.yml, which publishes only when it passes
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+# A new push to a PR cancels its run still going; runs on main always finish. Called from release.yml, the group is the tag's
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Everything that builds in the Linux container, exactly as locally (make), then the test location as one artifact
+  linux-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The container runs as uid 1000 (compose.yaml); the runner user is another uid, so let the container write the checkout
+      - run: chmod -R a+rwX .
+      # -T: no TTY on the runner. The image is rebuilt each run (xwin and the toolchains are layers of it; not cached)
+      - run: make test EXEC="docker compose exec -T -e CI dev"
+      - run: make build EXEC="docker compose exec -T -e CI dev"
+      - run: make test-exe EXEC="docker compose exec -T -e CI dev"
+      # uiAccess build, signed with a throwaway certificate made and discarded in this step (scripts/sign-uiaccess.sh); the privilege (uiaccess*) jobs install it
+      - run: make build-uia EXEC="docker compose exec -T -e CI dev"
+      - run: make sign-uia EXEC="docker compose exec -T -e CI dev" | tee "$RUNNER_TEMP/sign-uia.txt"
+      # Same layout as the local test location (WinOp\WinOp.exe, WinOpScenarios.exe, mcp-tests.ps1, verify.ps1); the Windows jobs add targets\
+      - run: make stage-test WINOP_TEST_DIR="$RUNNER_TEMP/winop-test"
+      # What a user installs (the release zip's contents, zipped by release.yml), from the exe the tests below run
+      - run: make package PKG="$RUNNER_TEMP/winop-test/pkg"
+      - run: |
+          mkdir -p "$RUNNER_TEMP/winop-test/uia"
+          cp out/WinOpUiAccess/WinOpUiAccess.signed.exe out/WinOpUiAccess/WinOpUiAccess.cer "$RUNNER_TEMP/winop-test/uia/"
+          sed -n 's/^[Ss][Hh][Aa]1 Fingerprint=//p' "$RUNNER_TEMP/sign-uia.txt" > "$RUNNER_TEMP/winop-test/uia/thumbprint.txt"
+          test -s "$RUNNER_TEMP/winop-test/uia/thumbprint.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winop-test
+          path: ${{ runner.temp }}/winop-test
+          if-no-files-found: error
+
+  # The release package as a user installs it (medium, from the extracted folder): placed files, the Run value, the installed exe
+  # answering, then uninstall.ps1 removing everything with no leftovers. Not covered: the downloaded-file mark (CI files have none)
+  install:
+    needs: linux-build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winop-test
+          path: ${{ runner.temp }}/winop-test
+      - name: install, start, uninstall
+        run: |
+          $p = "$env:RUNNER_TEMP\winop-test\pkg"
+          $a = "$env:LOCALAPPDATA\winop-mcp\WinOp"
+          & "$p\install.ps1"
+          $missing = @('WinOp.exe', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'mcp-call.ps1', 'install.ps1', 'uninstall.ps1', 'wsl\winop-env.sh', 'wsl\winop-headers.sh', 'wsl\register-claude.sh', 'wsl\mcp.sh') |
+            Where-Object { -not (Test-Path -LiteralPath "$a\$_") }
+          if ($missing) { throw "not installed: $($missing -join ', ')" }
+          if (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'WinOp MCP' -ErrorAction SilentlyContinue)) { throw 'no Run value' }
+          Start-Process "$a\WinOp.exe"
+          for ($i = 0; $i -lt 40 -and -not (Get-NetTCPConnection -State Listen -LocalPort 47800 -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+          $r = & "$a\mcp-call.ps1" http://127.0.0.1:47800/mcp tools/call '{"name":"status","arguments":{}}'
+          $r
+          if (-not ($r -match '^status=200')) { throw 'the installed WinOp did not answer status' }
+          $global:LASTEXITCODE = 0
+          & "$a\uninstall.ps1"
+          if ($LASTEXITCODE) { throw "uninstall.ps1 reported leftovers (exit $LASTEXITCODE)" }
+          if (Test-Path -LiteralPath $a) { throw "$a is left" }
+
+  # How WinOp reads and operates each framework's app, once, as the runner is (WinOp and the targets both High: the same relation as
+  # Medium with Medium for a user; privilege is the privilege job's question). The targets of the pinned s8a-uk/winop-ui-targets release
+  # (tests/targets.lock.json), a group per job, in parallel. Each group also gets special (focus brings it forward for comparison).
+  #   common: winforms and win32 and every scenario that uses one main or special target (safety, errors, limits, abandon)
+  #   the others: only the scenarios tagged framework (WinOpScenarios --only framework), for their targets
+  frameworks:
+    needs: linux-build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: common, zips: "winforms win32 special", frameworks: "winforms,win32,win32-chromeclass,win32-qtclass,special", only: "" }
+          - { group: native, zips: "mfc wpf winui3 uwp avalonia special", frameworks: "mfc,wpf,winui3,uwp,avalonia,special", only: framework }
+          - { group: chromium, zips: "electron webview2 tauri special", frameworks: "electron,webview2,tauri,special", only: framework }
+          - { group: qt, zips: "qt qtquick special", frameworks: "qt,qtquick,special", only: framework }
+          - { group: other, zips: "flutter gtk tkinter special", frameworks: "flutter,gtk,tkinter,special", only: framework }
+          - { group: java, zips: "javafx swing swt special", frameworks: "javafx,swing,swt,special", only: framework }
+    name: frameworks (${{ matrix.group }})
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winop-test
+          path: ${{ runner.temp }}/winop-test
+      - name: fetch the test targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .\tests\ci-fetch-targets.ps1 -Zips "${{ matrix.zips }}" -Test "$env:RUNNER_TEMP\winop-test"
+      # Installing a package changes the machine, so only CI does it (verify.ps1 reports uwp as skipped elsewhere)
+      - name: install the UWP target
+        if: matrix.group == 'native'
+        run: .\tests\install-uwp.ps1 -Package "$env:RUNNER_TEMP\uwp\uwp" -Targets "$env:RUNNER_TEMP\winop-test\targets"
+      - name: not run here
+        if: matrix.group == 'common'
+        run: |
+          Write-Host "::notice::Not run in CI: real Qt / Chromium apps (none on the runner). The ime scenario reports SKIP when the runner has no IME it can open."
+      - name: scenarios
+        run: |
+          # No -Only at all for common: powershell.exe -File takes an empty "" as a missing argument
+          $only = @(if ('${{ matrix.only }}') { '-Only', '${{ matrix.only }}' })
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\winop-test\verify.ps1" -Part scenarios -Integrity high -Frameworks "${{ matrix.frameworks }}" @only
+          exit $LASTEXITCODE
+      # Diagnostics for the UWP target: events of the app's start and of any crash (no window titles or contents)
+      - name: UWP diagnostics
+        if: ${{ always() && matrix.group == 'native' }}
+        run: |
+          Get-AppxPackage -Name 'WinOp.TestTarget.Uwp' | Select-Object Name, Version, Status, PackageFamilyName | Format-List
+          $since = (Get-Date).AddHours(-2)
+          foreach ($log in 'Application', 'Microsoft-Windows-TWinUI/Operational', 'Microsoft-Windows-AppModel-Runtime/Admin', 'Microsoft-Windows-AppXDeploymentServer/Operational') {
+            Write-Host "== $log"
+            Get-WinEvent -LogName $log -ErrorAction SilentlyContinue | Where-Object { $_.TimeCreated -gt $since -and ($_.Message -match 'UwpTarget|WinOp.TestTarget' -or $_.ProviderName -match 'Application Error|Windows Error Reporting|.NET Runtime') } |
+              Select-Object -First 15 | ForEach-Object { "{0:HH:mm:ss} {1} {2}: {3}" -f $_.TimeCreated, $_.Id, $_.ProviderName, (($_.Message -split "`n")[0..6] -join ' | ') }
+          }
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-report-${{ matrix.group }}
+          path: ${{ runner.temp }}/winop-test/run
+          if-no-files-found: warn
+
+  # The privilege boundary, once per level WinOp runs at, against the winforms target:
+  #   admin    : as the runner is (elevated, High)
+  #   medium   : lowered to normal privileges (tests/run-lowered.ps1), as a user runs WinOp
+  #   uiaccess : the signed uiAccess build installed by scripts/install.ps1, started by the administrator: High with uiAccess,
+  #              as for an administrator's own sign-in (Windows raises it to the linked full token's level)
+  #   uiaccess-standard : the same build started from Medium with no linked token, as a standard user starts it: Medium with uiAccess
+  # The MCP tests check the server at that level (status, list_windows, each tool on a same-level window); tests/privilege-tests.ps1
+  # checks it against an elevated window: Medium is held back by UIPI, uiAccess and admin are not
+  privilege:
+    needs: linux-build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [admin, medium, uiaccess, uiaccess-standard]
+    name: privilege (${{ matrix.level }})
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winop-test
+          path: ${{ runner.temp }}/winop-test
+      - name: fetch the test targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .\tests\ci-fetch-targets.ps1 -Zips winforms -Test "$env:RUNNER_TEMP\winop-test"
+      # The test location was made by this elevated job; the lowered processes (same user, administrators deny-only) write their state and reports there
+      - name: let the lowered processes write the test location
+        if: matrix.level != 'admin'
+        run: icacls "$env:RUNNER_TEMP\winop-test" /grant "${env:USERNAME}:(OI)(CI)M" /T /Q
+      - name: MCP tests (admin)
+        if: matrix.level == 'admin'
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\winop-test\verify.ps1" -Part mcp -Integrity high
+          exit $LASTEXITCODE
+      - name: MCP tests (medium)
+        if: matrix.level == 'medium'
+        run: |
+          .\tests\run-lowered.ps1 -Command "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$env:RUNNER_TEMP\winop-test\verify.ps1`" -Part mcp -Integrity medium" -Log "$env:RUNNER_TEMP\verify-medium.log"
+          exit $LASTEXITCODE
+      - name: install the uiAccess build
+        if: startsWith(matrix.level, 'uiaccess')
+        run: |
+          $u = "$env:RUNNER_TEMP\winop-test\uia"
+          .\scripts\install.ps1 -Mode uiaccess -Stage $u -Thumbprint (Get-Content "$u\thumbprint.txt" -Raw).Trim()
+      - name: MCP tests (uiaccess)
+        if: matrix.level == 'uiaccess'
+        run: |
+          $t = "$env:RUNNER_TEMP\winop-test"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$t\mcp-tests.ps1" -Exe "$env:ProgramFiles\WinOp\WinOpUiAccess.exe" -Port 47830 -Targets "$t\targets" -Integrity high -UiAccess -ServerOnly
+          $code = $LASTEXITCODE
+          Get-Process WinOpUiAccess -ErrorAction SilentlyContinue | Stop-Process -Force
+          exit $code
+      - name: MCP tests (uiaccess-standard)
+        if: matrix.level == 'uiaccess-standard'
+        run: |
+          # Started through the shell from Medium (mcp-tests.ps1 uses Start-Process), as a user starts it: a uiAccess exe does not start through CreateProcess
+          $t = "$env:RUNNER_TEMP\winop-test"
+          .\tests\run-lowered.ps1 -Command "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$t\mcp-tests.ps1`" -Exe `"$env:ProgramFiles\WinOp\WinOpUiAccess.exe`" -Port 47830 -Targets `"$t\targets`" -UiAccess -ServerOnly" -Log "$env:RUNNER_TEMP\mcp-uiaccess.log"
+          $code = $LASTEXITCODE
+          Get-Process WinOpUiAccess -ErrorAction SilentlyContinue | Stop-Process -Force
+          exit $code
+      - name: privilege boundary (${{ matrix.level }})
+        if: ${{ !cancelled() }}
+        run: |
+          $t = "$env:RUNNER_TEMP\winop-test"
+          $lvl = '${{ matrix.level }}'
+          switch ($lvl) {
+            'admin' { Start-Process "$t\WinOp\WinOp.exe" -ArgumentList '--local-only', '--port', '47831' -WindowStyle Hidden }
+            'medium' { .\tests\run-lowered.ps1 -NoWait -Command "`"$t\WinOp\WinOp.exe`" --local-only --port 47831" -Log "$env:RUNNER_TEMP\winop-medium.log" }
+            'uiaccess' { Start-Process "$env:ProgramFiles\WinOp\WinOpUiAccess.exe" -ArgumentList '--local-only', '--port', '47831' }
+            'uiaccess-standard' { .\tests\run-lowered.ps1 -NoWait -Command "powershell.exe -NoProfile -Command Start-Process -FilePath '$env:ProgramFiles\WinOp\WinOpUiAccess.exe' -ArgumentList '--local-only','--port','47831'" -Log "$env:RUNNER_TEMP\winop-uiaccess.log" }
+          }
+          for ($i = 0; $i -lt 40 -and -not (Get-NetTCPConnection -State Listen -LocalPort 47831 -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$t\privilege-tests.ps1" -Level $lvl -Port 47831 -Targets "$t\targets"
+          $code = $LASTEXITCODE
+          # WinOp's log holds tool names, durations and codes only (no contents)
+          Get-Content "$env:LOCALAPPDATA\winop-mcp\log\winop.log" -Tail 20 -ErrorAction SilentlyContinue
+          Get-Process WinOp, WinOpUiAccess -ErrorAction SilentlyContinue | Stop-Process -Force
+          exit $code
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: privilege-report-${{ matrix.level }}
+          path: ${{ runner.temp }}/winop-test/run
+          if-no-files-found: warn

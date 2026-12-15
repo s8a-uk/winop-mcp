@@ -1,0 +1,12 @@
+services:
+  dev:
+    build: .
+    user: "${UID:-1000}:${GID:-1000}"
+    environment:
+      HOME: /tmp
+    volumes:
+      - .:/src
+      - nuget:/nuget
+    command: sleep infinity
+volumes:
+  nuget:

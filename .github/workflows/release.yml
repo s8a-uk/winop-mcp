@@ -1,0 +1,99 @@
+name: release
+
+# Pushing a tag v<Version of Directory.Build.props> runs the whole of ci.yml and, only when it passes, zips the package it made
+# (winop-test/pkg: make package from the exe those tests ran, also installed and uninstalled by ci.yml's install job).
+# The uiAccess build is not released: it is signed with a self-signed certificate that the user would have to trust as a root
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  # Before an hour of tests: the tag must name the version the exe reports
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          v=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "::error::tag $GITHUB_REF_NAME does not match <Version>$v</Version> in Directory.Build.props"; exit 1; }
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winop-test
+          path: ${{ runner.temp }}/winop-test
+      - name: package
+        run: |
+          name="winop-mcp-$GITHUB_REF_NAME"
+          d="$RUNNER_TEMP/pkg/$name"
+          mkdir -p "$RUNNER_TEMP/pkg"
+          cp -r "$RUNNER_TEMP/winop-test/pkg" "$d"
+          # download-artifact drops Unix execute bits; restore them on the WSL scripts before zipping
+          chmod +x "$d/wsl/mcp.sh" "$d/wsl/register-claude.sh" "$d/wsl/winop-headers.sh"
+          (cd "$RUNNER_TEMP/pkg" && zip -r -X "$name.zip" "$name" && sha256sum "$name.zip" > "$name.zip.sha256")
+      - name: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/pkg/*.zip
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="winop-mcp-$GITHUB_REF_NAME"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## Install (Windows 10 2004+ / Windows 11, x64)
+
+          1. Download \`$name.zip\` and extract it.
+          2. Open PowerShell in the extracted folder and run the installer:
+             - Windows clients only (no administrator privileges required): \`powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1\`
+             - Windows + WSL2 clients (run from an elevated PowerShell to add an inbound firewall rule for \`WinOp.exe\` on port 47800; without it, Windows prompts on first use): \`powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1 -Firewall\`
+
+             \`install.ps1\` places WinOp in \`%LOCALAPPDATA%\\winop-mcp\\WinOp\\\` and registers it to start at sign-in.
+          3. Start WinOp once so \`%LOCALAPPDATA%\\winop-mcp\\token.txt\` is created:
+             \`explorer.exe "\$env:LOCALAPPDATA\\winop-mcp\\WinOp\\WinOp.exe"\`
+
+          ## Connect Claude Code (WSL2)
+
+          Run the \`bash ... register-claude.sh\` line printed by \`install.ps1\` in WSL2, then run the command it outputs.
+          The bearer token is never saved in Claude Code's settings: \`winop-headers.sh\` reads \`token.txt\` on each connection and refuses to send it if the WSL adapter IP has changed.
+          In WSL2 NAT mode (the Windows default), Windows assigns a new WSL adapter IP after a reboot; re-run \`register-claude.sh\` and the printed command after rebooting (WSL2 mirrored networking is also supported in the scripts, though untested on real hardware).
+
+          ## Connect Claude Code (Windows)
+
+          After starting WinOp once (step 3 above, so \`token.txt\` exists):
+
+          \`claude mcp add -s user --transport http winop http://127.0.0.1:47800/mcp --header "Authorization: Bearer <contents of %LOCALAPPDATA%\\winop-mcp\\token.txt>"\`
+
+          Note: this stores the token in Claude Code's user configuration (and in your shell history if typed directly).
+
+          ## Uninstall
+
+          \`powershell -NoProfile -ExecutionPolicy Bypass -File "\$env:LOCALAPPDATA\\winop-mcp\\WinOp\\uninstall.ps1"\`
+
+          If a firewall rule was added (via \`-Firewall\` or by clicking Allow on the Windows prompt—typical for WSL2 users), run \`uninstall.ps1\` from an elevated PowerShell. Pass \`-Purge\` to also remove \`token.txt\` and logs. For \`-Mode admin\` or \`uiaccess\`, run \`uninstall.ps1\` from \`%ProgramFiles%\\WinOp\\\` in an elevated PowerShell.
+
+          The executable is not code-signed, so Windows SmartScreen may prompt on first run.
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/pkg/$name.zip" "$RUNNER_TEMP/pkg/$name.zip.sha256" \
+            --title "WinOp MCP $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes

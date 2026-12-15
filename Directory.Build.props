@@ -1,0 +1,11 @@
+<Project>
+  <!-- Version of the shipped app. A release is a tag v<Version> (release.yml checks they match) -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+  <!-- NuGet versions are pinned with packages.lock.json; CI (CI=true, passed into the container) refuses a restore that would change one -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,21 @@
+{
+  "font": "Yu Gothic UI",
+  "badge.activeTitle": "WinOp 操作中",
+  "badge.pausedTitle": "WinOp 停止中",
+  "badge.pausedDetail": "AI の操作を一時停止しています",
+  "badge.elapsed": "{secs}秒",
+  "badge.pauseHint": "停止",
+  "badge.resumeHint": "再開",
+  "action.status": "状態の確認",
+  "action.list_windows": "ウィンドウ一覧の取得",
+  "action.snapshot": "画面の読み取り",
+  "action.screenshot": "画面の撮影",
+  "action.focus_window": "ウィンドウの切り替え",
+  "action.click": "クリック",
+  "action.scroll": "スクロール",
+  "action.drag": "ドラッグ",
+  "action.type_text": "文字の入力",
+  "action.press_keys": "キー操作",
+  "action.invoke": "ボタンなどの操作",
+  "action.set_value": "値の設定"
+}

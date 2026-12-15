@@ -1,0 +1,20 @@
+<Project>
+  <!-- Links NativeAOT for win-x64 in a Linux container (lld-link + xwin CRT / SDK). Does nothing on Windows -->
+  <PropertyGroup Condition="'$(OS)' != 'Windows_NT' and '$(PublishAot)' == 'true'">
+    <DisableUnsupportedError>true</DisableUnsupportedError>
+    <IlcUseEnvironmentalTools>true</IlcUseEnvironmentalTools>
+  </PropertyGroup>
+  <Target Name="WinOpUseLldLink" AfterTargets="SetupOSSpecificProps" BeforeTargets="LinkNative"
+          Condition="'$(OS)' != 'Windows_NT' and '$(PublishAot)' == 'true'">
+    <PropertyGroup>
+      <CppLinker>lld-link</CppLinker>
+    </PropertyGroup>
+    <!-- Remove /NOEXP and /SOURCELINK, which lld-link does not know -->
+    <ItemGroup>
+      <_WinOpLinkerArg Include="@(LinkerArg->Replace('/NOEXP ', ''))" />
+      <LinkerArg Remove="@(LinkerArg)" />
+      <LinkerArg Include="@(_WinOpLinkerArg)" Condition="!$([System.String]::new('%(Identity)').StartsWith('/SOURCELINK'))" />
+      <AdditionalNativeLibraryDirectories Include="/xwin/crt/lib/x86_64;/xwin/sdk/lib/um/x86_64;/xwin/sdk/lib/ucrt/x86_64" />
+    </ItemGroup>
+  </Target>
+</Project>

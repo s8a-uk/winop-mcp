@@ -1,0 +1,16 @@
+bin/
+obj/
+out/
+*.pem
+*.key
+*.pfx
+*.p12
+*.cer
+.env
+.env.*
+token.txt
+
+# Local only: not for GitHub (reference code, investigation code, design records)
+design/
+.claude/
+local.mk

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Restored without a RID by the unit tests and with win-x64 by the exe's publish: list it so both give the same lock file (locked in CI) -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- On-screen text per language (UiText), embedded in the exe -->
+    <EmbeddedResource Include="Strings/*.json" LogicalName="UiText.%(Filename).json" />
+  </ItemGroup>
+</Project>

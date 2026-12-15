@@ -1,0 +1,21 @@
+{
+  "font": "Segoe UI",
+  "badge.activeTitle": "WinOp Active",
+  "badge.pausedTitle": "WinOp Paused",
+  "badge.pausedDetail": "AI operations are paused",
+  "badge.elapsed": "{secs}s",
+  "badge.pauseHint": "Pause",
+  "badge.resumeHint": "Resume",
+  "action.status": "status check",
+  "action.list_windows": "listing windows",
+  "action.snapshot": "reading the screen",
+  "action.screenshot": "screenshot",
+  "action.focus_window": "switching windows",
+  "action.click": "click",
+  "action.scroll": "scrolling",
+  "action.drag": "dragging",
+  "action.type_text": "typing",
+  "action.press_keys": "key press",
+  "action.invoke": "pressing a button",
+  "action.set_value": "setting a value"
+}

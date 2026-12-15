@@ -1,0 +1,7 @@
+<Project>
+  <!-- Pin the Windows SDK projection package to a version newer than the default (as of 2026-12-15). It reads TargetFramework, so it goes in .targets, not .props -->
+  <PropertyGroup Condition="$(TargetFramework.Contains('-windows10.0.26100'))">
+    <WindowsSdkPackageVersion>10.0.26100.87</WindowsSdkPackageVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+</Project>

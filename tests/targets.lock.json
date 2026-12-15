@@ -1,0 +1,25 @@
+{
+  "repo": "s8a-uk/winop-ui-targets",
+  "tag": "v0.1.4",
+  "assets": {
+    "avalonia.zip": "089c061960dbddb54ddc6633bf623baf4e35bcdcadb03c54aeca53b924d11683",
+    "electron.zip": "e6a2846239d847af9e8e2e85280afb9fbecd770bd334558e1d186caef653b817",
+    "flutter.zip": "e30a936aa3b65dddf89a8bc1924b5d35d07ecc960069412488af5816c16dd471",
+    "gtk.zip": "e34fc6e12e26b9bfb263cf733858a452bb6b11276279d761e7cdf4eefa46f5b9",
+    "javafx.zip": "83c07bd878a1dbef56bc80e7f3d1b37896a96d561b79eded613bb5bc0c68beb4",
+    "mfc.zip": "77380232010f510cfa36c2229fd4157f488728eb26c7a8013c830d01226a7a01",
+    "qt.zip": "903b0f1456d6dc34973a1ca58d2a7d63852c1fe1c26d35f62be6336a4bc51c3b",
+    "qtquick.zip": "7ed84fbb459cbc061f23ad7ddb5a4a159840c2a56c519fa2ef931ecef3a02b5f",
+    "special.zip": "3906e18d8a2c5361e5c18d258c339cafbe0a8650e231ed0368a4d266f514839f",
+    "swing.zip": "b2133e903d9ec98b19f2a68d89c977798cd2d4cd2d46c6557ae374721c37717a",
+    "swt.zip": "9564f152499aa14419e58f297f685a7eae95e054b099667329a401d509efcde7",
+    "tauri.zip": "ae02e997d2135a21574f863220b3fc14d4970d970ccc94e25606832e094bdac2",
+    "tkinter.zip": "1f6eb27193fe921283a974c4b4078b558ab43305cbfdcc413726dacc4e60eab4",
+    "uwp.zip": "3e84feb334e85d46cdc6c0661b430b98d8c6cb6df63cff4800e92ee5dc9470c6",
+    "webview2.zip": "ebe606be0ebe20b2e4383f351c9532f3eb1701d785b811f643fab3059bd195d5",
+    "win32.zip": "252005caf191e46ecadb382e098a27aa87cce80f12d63add26684d2326c3ff56",
+    "winforms.zip": "73b8a9813c4b1353d290e5acb0ae178d8a932e9d31314416575acd603552f187",
+    "winui3.zip": "6568616b4c8c9cb579d8c8be3d5a014a555d32286a0a03d88a9daecdd79d6ed0",
+    "wpf.zip": "025c5ae807886ac0224f6c8e82338a4778fdc7ae271f85cd35e5b615d68804ec"
+  }
+}
