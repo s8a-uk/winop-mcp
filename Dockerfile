@@ -1,6 +1,6 @@
 # Each tool is pinned to the latest version as of 2026-12-15: the image by digest, downloads by SHA-256 written here (not read from the
 # same release), the CRT and SDK by version. Not pinned: lld from apt.llvm.org, which keeps only the latest build of each major version
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:8e275ae10c1e25bad09a33afd15ae38a96fb8c7b7183b3a158a35d58e4dd46da
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
     NUGET_PACKAGES=/nuget
